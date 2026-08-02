@@ -117,10 +117,10 @@ begin
     raise exception 'too many items in order' using errcode = 'P0001';
   end if;
 
-  select id, order_reference, total_cents, payment_status, fulfilment_status, created_at
+  select o.id, o.order_reference, o.total_cents, o.payment_status, o.fulfilment_status, o.created_at
     into v_existing_order_id, v_existing_order_reference, v_existing_total_cents, v_existing_payment_status, v_existing_fulfilment_status, v_existing_created_at
-    from public.orders
-    where checkout_request_id = p_checkout_request_id
+    from public.orders as o
+    where o.checkout_request_id = p_checkout_request_id
     limit 1;
 
   if found then
@@ -201,7 +201,7 @@ begin
 
   loop
     v_order_reference := 'BC-' || to_char(current_date, 'YYYYMMDD') || '-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8));
-    exit when not exists (select 1 from public.orders where order_reference = v_order_reference);
+    exit when not exists (select 1 from public.orders as o where o.order_reference = v_order_reference);
   end loop;
 
   v_payment_reference := 'MANUAL-EFT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
@@ -236,14 +236,16 @@ begin
     v_customer_note,
     p_checkout_request_id
   )
-  on conflict (checkout_request_id) do nothing
+  on conflict (checkout_request_id)
+  where checkout_request_id is not null
+  do nothing
   returning id into v_order_id;
 
   if v_order_id is null then
-    select id, order_reference, total_cents, payment_status, fulfilment_status, created_at
+    select o.id, o.order_reference, o.total_cents, o.payment_status, o.fulfilment_status, o.created_at
       into v_existing_order_id, v_existing_order_reference, v_existing_total_cents, v_existing_payment_status, v_existing_fulfilment_status, v_existing_created_at
-      from public.orders
-      where checkout_request_id = p_checkout_request_id
+      from public.orders as o
+      where o.checkout_request_id = p_checkout_request_id
       limit 1;
 
     if not found then
