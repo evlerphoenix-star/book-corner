@@ -11,15 +11,11 @@ out/
 
 # Local environment variables and secrets
 .env
+.env.local
+.env.*.local
 .env.*
 !.env.example
-
-# TypeScript generated cache
-*.tsbuildinfo
-
-# Local Prisma / SQLite development databases
-prisma/*.db
-prisma/*.db-journal
+*.private-backup*
 
 # Logs
 *.log
@@ -28,12 +24,21 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# TypeScript generated cache
+*.tsbuildinfo
+
+# Local Prisma / SQLite development databases
+prisma/*.db
+prisma/*.db-journal
+
 # Temporary ESLint configuration backups
 eslint.config.mjs.backup-*
 
 # Operating-system files
 .DS_Store
 Thumbs.db
+*.tmp
+*.temp
 
 # Editor temporary files
 *.swp
