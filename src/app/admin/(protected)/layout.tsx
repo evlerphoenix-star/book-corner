@@ -49,9 +49,9 @@ export default async function ProtectedAdminLayout({ children }: { children: Rea
           <Link href="/admin" className="rounded-lg px-3 py-2 hover:bg-stone-800">
             Dashboard
           </Link>
-          <span className="cursor-not-allowed rounded-lg px-3 py-2 text-stone-600" title="Coming next">
+          <Link href="/admin/books" className="rounded-lg px-3 py-2 hover:bg-stone-800">
             Books
-          </span>
+          </Link>
           <span className="cursor-not-allowed rounded-lg px-3 py-2 text-stone-600" title="Coming next">
             Orders
           </span>
