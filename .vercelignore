@@ -1,7 +1,7 @@
-# Local-only and project-management files
+﻿# Local-only and project-management files
 reference/
 prisma/
-supabase/
+/supabase/
 *.ps1
 *.backup-*
 *.private-backup*
@@ -16,3 +16,4 @@ out/
 !.env.example
 *.log
 *.tsbuildinfo
+
