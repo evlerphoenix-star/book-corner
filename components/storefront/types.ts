@@ -14,3 +14,11 @@ export interface StorefrontContact {
   email: string | null;
   whatsapp: string | null;
 }
+
+export interface StorefrontPaymentConfig {
+  bankName: string | null;
+  accountName: string | null;
+  accountNumber: string | null;
+  branchCode: string | null;
+  accountType: string | null;
+}

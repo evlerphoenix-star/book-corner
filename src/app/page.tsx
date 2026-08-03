@@ -52,6 +52,13 @@ export default async function HomePage() {
         email: process.env.NEXT_PUBLIC_CONTACT_EMAIL || null,
         whatsapp: process.env.NEXT_PUBLIC_CONTACT_WHATSAPP || null,
       }}
+      paymentConfig={{
+        bankName: process.env.NEXT_PUBLIC_EFT_BANK_NAME || null,
+        accountName: process.env.NEXT_PUBLIC_EFT_ACCOUNT_NAME || null,
+        accountNumber: process.env.NEXT_PUBLIC_EFT_ACCOUNT_NUMBER || null,
+        branchCode: process.env.NEXT_PUBLIC_EFT_BRANCH_CODE || null,
+        accountType: process.env.NEXT_PUBLIC_EFT_ACCOUNT_TYPE || null,
+      }}
       loadError={error ? 'Unable to load the public catalogue.' : null}
     />
   );

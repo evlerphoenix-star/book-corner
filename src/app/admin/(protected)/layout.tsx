@@ -52,9 +52,9 @@ export default async function ProtectedAdminLayout({ children }: { children: Rea
           <Link href="/admin/books" className="rounded-lg px-3 py-2 hover:bg-stone-800">
             Books
           </Link>
-          <span className="cursor-not-allowed rounded-lg px-3 py-2 text-stone-600" title="Coming next">
+          <Link href="/admin/orders" className="rounded-lg px-3 py-2 hover:bg-stone-800">
             Orders
-          </span>
+          </Link>
         </nav>
 
         <div className="border-t border-stone-800 px-5 py-4 lg:absolute lg:bottom-0 lg:w-72">

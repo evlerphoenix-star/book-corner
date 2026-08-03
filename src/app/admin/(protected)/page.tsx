@@ -30,14 +30,14 @@ export default async function AdminDashboardPage() {
     {
       label: 'Pending payments',
       value: pendingResult.count ?? 0,
-      detail: 'Order workflow coming next',
-      href: null,
+      detail: 'Review and reconcile orders',
+      href: '/admin/orders?filter=pending',
     },
     {
       label: 'Awaiting fulfilment',
       value: fulfilmentResult.count ?? 0,
-      detail: 'Manual delivery workflow coming next',
-      href: null,
+      detail: 'Prepare secure delivery links',
+      href: '/admin/orders?filter=fulfilment',
     },
   ];
 
@@ -51,8 +51,8 @@ export default async function AdminDashboardPage() {
           <h2 className="mt-2 text-3xl font-bold tracking-tight">Dashboard</h2>
         </div>
         <p className="max-w-xl text-sm leading-6 text-stone-600">
-          Administrator access is secured. Catalogue management is active; order management is the
-          next subsystem.
+          Catalogue and order management are active. Payments and digital delivery remain under
+          administrator control.
         </p>
       </div>
 

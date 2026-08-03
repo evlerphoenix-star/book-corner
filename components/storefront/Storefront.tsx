@@ -8,6 +8,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type FormEvent,
+  type MouseEvent,
   type ReactNode,
 } from 'react';
 
@@ -19,20 +21,37 @@ import {
   CloseIcon,
   MinusIcon,
 } from './icons';
-import type { StorefrontBook, StorefrontContact } from './types';
+import type {
+  StorefrontBook,
+  StorefrontContact,
+  StorefrontPaymentConfig,
+} from './types';
 
 interface StorefrontProps {
   books: StorefrontBook[];
   contact: StorefrontContact;
+  paymentConfig: StorefrontPaymentConfig;
   loadError?: string | null;
 }
 
 type InfoPanel = 'about' | 'contact' | null;
+type DeliveryMethod = 'email' | 'whatsapp';
+type PaymentMethod = 'eft' | 'cash';
+
+type OrderConfirmation = {
+  orderReference: string;
+  paymentReference: string;
+  paymentMethod: 'EFT' | 'CASH';
+  totalCents: number;
+  paymentStatus: string;
+  fulfilmentStatus: string;
+  createdAt: string;
+};
 
 const CART_STORAGE_KEY = 'book-corner-basket-v1';
 
 function formatRand(cents: number): string {
-  const amount = new Intl.NumberFormat('en-US', {
+  const amount = new Intl.NumberFormat('en-ZA', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(cents / 100);
@@ -101,7 +120,7 @@ function Overlay({ children, labelledBy, onClose }: {
       aria-labelledby={labelledBy}
       aria-modal="true"
       className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-stone-950/85 p-4 backdrop-blur-sm sm:p-8"
-      onMouseDown={(event) => {
+      onMouseDown={(event: MouseEvent<HTMLDivElement>) => {
         if (event.currentTarget === event.target) onClose();
       }}
       role="dialog"
@@ -155,10 +174,10 @@ function InfoModal({ panel, contact, onClose }: {
         ) : (
           <>
             <p>
-              Questions about a title or an existing order are welcome. Customer contact details will
-              be shown here as soon as the final public support channels are approved.
+              Questions about a title or an existing order are welcome. Use the details below and
+              include your Book Corner order reference whenever possible.
             </p>
-            {(contact.email || contact.whatsapp) && (
+            {(contact.email || contact.whatsapp) ? (
               <div className="grid gap-3 rounded-2xl border border-stone-200 bg-stone-100 p-5">
                 {contact.email && (
                   <a className="font-semibold text-amber-900 underline-offset-4 hover:underline" href={`mailto:${contact.email}`}>
@@ -176,6 +195,10 @@ function InfoModal({ panel, contact, onClose }: {
                   </a>
                 )}
               </div>
+            ) : (
+              <p className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+                Public support details are being finalised. They will appear here before launch.
+              </p>
             )}
           </>
         )}
@@ -201,7 +224,6 @@ function BookModal({ book, inBasket, onAdd, onClose }: {
       <div className="grid md:grid-cols-[minmax(15rem,0.75fr)_1.25fr]">
         <div className="wood-panel grid min-h-[22rem] place-items-center p-8 sm:p-10">
           <div className="book-cover-frame w-full max-w-[15rem]">
-            {/* Public cover images intentionally use a normal image element because paths are dynamic Supabase URLs. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img alt={`Cover of ${book.title}`} className="h-auto w-full" src={book.coverUrl} />
           </div>
@@ -239,73 +261,310 @@ function BookModal({ book, inBasket, onAdd, onClose }: {
   );
 }
 
-function BasketDrawer({ books, onClose, onRemove }: {
+function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+  return (
+    <label className="block text-sm font-semibold text-stone-800">
+      <span>{label}</span>
+      <span className="mt-2 block">{children}</span>
+      {hint && <span className="mt-1 block text-xs font-normal text-stone-500">{hint}</span>}
+    </label>
+  );
+}
+
+function OrderConfirmationPanel({ order, paymentConfig, contact }: {
+  order: OrderConfirmation;
+  paymentConfig: StorefrontPaymentConfig;
+  contact: StorefrontContact;
+}) {
+  const hasCompleteBankDetails = Boolean(
+    paymentConfig.bankName &&
+    paymentConfig.accountName &&
+    paymentConfig.accountNumber,
+  );
+
+  return (
+    <div className="space-y-6 px-6 py-8 sm:px-10">
+      <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950">
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-700">Order received</p>
+        <h3 className="mt-2 font-serif text-3xl font-semibold">Thank you. Your order is safely recorded.</h3>
+        <p className="mt-3 text-sm leading-6 text-emerald-900/80">
+          Your digital book will be delivered only after payment has been manually verified.
+        </p>
+      </div>
+
+      <dl className="grid gap-4 rounded-2xl border border-stone-200 bg-white p-5 sm:grid-cols-2">
+        <div>
+          <dt className="text-xs uppercase tracking-[0.16em] text-stone-500">Order reference</dt>
+          <dd className="mt-1 font-mono font-semibold text-stone-950">{order.orderReference}</dd>
+        </div>
+        <div>
+          <dt className="text-xs uppercase tracking-[0.16em] text-stone-500">Payment reference</dt>
+          <dd className="mt-1 font-mono font-semibold text-stone-950">{order.paymentReference}</dd>
+        </div>
+        <div>
+          <dt className="text-xs uppercase tracking-[0.16em] text-stone-500">Payment method</dt>
+          <dd className="mt-1 font-semibold text-stone-950">{order.paymentMethod === 'EFT' ? 'Electronic funds transfer (EFT)' : 'Cash'}</dd>
+        </div>
+        <div>
+          <dt className="text-xs uppercase tracking-[0.16em] text-stone-500">Amount due</dt>
+          <dd className="mt-1 font-serif text-2xl font-semibold text-stone-950">{formatRand(order.totalCents)}</dd>
+        </div>
+      </dl>
+
+      {order.paymentMethod === 'EFT' ? (
+        hasCompleteBankDetails ? (
+          <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+            <h3 className="font-semibold">EFT payment details</h3>
+            <dl className="mt-4 grid gap-2 sm:grid-cols-[10rem_1fr]">
+              <dt className="text-amber-800">Bank</dt><dd className="font-semibold">{paymentConfig.bankName}</dd>
+              <dt className="text-amber-800">Account name</dt><dd className="font-semibold">{paymentConfig.accountName}</dd>
+              <dt className="text-amber-800">Account number</dt><dd className="font-mono font-semibold">{paymentConfig.accountNumber}</dd>
+              {paymentConfig.accountType && <><dt className="text-amber-800">Account type</dt><dd className="font-semibold">{paymentConfig.accountType}</dd></>}
+              {paymentConfig.branchCode && <><dt className="text-amber-800">Branch code</dt><dd className="font-mono font-semibold">{paymentConfig.branchCode}</dd></>}
+              <dt className="text-amber-800">Use this reference</dt><dd className="font-mono font-semibold">{order.paymentReference}</dd>
+            </dl>
+          </section>
+        ) : (
+          <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-950">
+            Book Corner will send the EFT details using your selected delivery contact. Keep both
+            references above available.
+          </section>
+        )
+      ) : (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-950">
+          Contact Book Corner to arrange the cash payment. Quote your order reference and payment
+          reference so the payment can be matched correctly.
+        </section>
+      )}
+
+      {(contact.email || contact.whatsapp) && (
+        <p className="text-sm leading-6 text-stone-600">
+          Need help?{' '}
+          {contact.email && <a className="font-semibold text-amber-800 hover:underline" href={`mailto:${contact.email}`}>{contact.email}</a>}
+          {contact.email && contact.whatsapp && ' or '}
+          {contact.whatsapp && <a className="font-semibold text-amber-800 hover:underline" href={`https://wa.me/${contact.whatsapp.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">WhatsApp {contact.whatsapp}</a>}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function BasketDrawer({ books, contact, paymentConfig, onClose, onOrderCreated, onRemove }: {
   books: StorefrontBook[];
+  contact: StorefrontContact;
+  paymentConfig: StorefrontPaymentConfig;
   onClose: () => void;
+  onOrderCreated: () => void;
   onRemove: (bookId: string) => void;
 }) {
   const headingId = 'basket-dialog-title';
   const total = books.reduce((sum, book) => sum + book.priceCents, 0);
+  const requestIdRef = useRef<string | null>(null);
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('email');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('eft');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<OrderConfirmation | null>(null);
+
+  async function submitOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+
+    if (books.length === 0) {
+      setError('Your basket is empty.');
+      return;
+    }
+
+    const formData = new FormData(event.currentTarget);
+    const customerName = String(formData.get('customer_name') ?? '').trim();
+    const email = String(formData.get('customer_email') ?? '').trim();
+    const phone = String(formData.get('customer_phone') ?? '').trim();
+    const customerNote = String(formData.get('customer_note') ?? '').trim();
+
+    if (!customerName) {
+      setError('Please enter your full name.');
+      return;
+    }
+    if (deliveryMethod === 'email' && !email) {
+      setError('Please enter the email address where the book must be delivered.');
+      return;
+    }
+    if (deliveryMethod === 'whatsapp' && !phone) {
+      setError('Please enter the WhatsApp number where the book must be delivered.');
+      return;
+    }
+
+    requestIdRef.current ??= window.crypto.randomUUID();
+    setSubmitting(true);
+
+    try {
+      const response = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: requestIdRef.current,
+          paymentMethod,
+          customer: {
+            name: customerName,
+            email,
+            phone,
+            deliveryMethod,
+          },
+          customerNote,
+          items: books.map((book) => ({ bookId: book.id, quantity: 1 })),
+        }),
+      });
+
+      const result: unknown = await response.json();
+      if (!response.ok || typeof result !== 'object' || result === null) {
+        throw new Error('Unable to place the order at this time.');
+      }
+
+      const parsed = result as Partial<OrderConfirmation> & { error?: string };
+      if (
+        typeof parsed.orderReference !== 'string' ||
+        typeof parsed.paymentReference !== 'string' ||
+        (parsed.paymentMethod !== 'EFT' && parsed.paymentMethod !== 'CASH') ||
+        typeof parsed.totalCents !== 'number' ||
+        typeof parsed.paymentStatus !== 'string' ||
+        typeof parsed.fulfilmentStatus !== 'string' ||
+        typeof parsed.createdAt !== 'string'
+      ) {
+        throw new Error(parsed.error || 'Unable to place the order at this time.');
+      }
+
+      setConfirmation(parsed as OrderConfirmation);
+      onOrderCreated();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Unable to place the order at this time.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <Overlay labelledBy={headingId} onClose={onClose}>
       <div className="wood-panel px-6 py-10 text-stone-100 sm:px-10">
-        <p className="text-xs font-semibold uppercase tracking-[0.28em] text-amber-300">Your selection</p>
-        <h2 className="mt-2 font-serif text-4xl font-semibold" id={headingId}>Book basket</h2>
+        <p className="text-xs font-semibold uppercase tracking-[0.28em] text-amber-300">
+          {confirmation ? 'Order confirmation' : 'Your selection'}
+        </p>
+        <h2 className="mt-2 font-serif text-4xl font-semibold" id={headingId}>
+          {confirmation ? 'Order received' : 'Book basket'}
+        </h2>
       </div>
-      <div className="px-6 py-8 sm:px-10">
-        {books.length === 0 ? (
-          <div className="py-10 text-center">
-            <BookOpenIcon className="mx-auto h-10 w-10 text-stone-300" />
-            <p className="mt-4 font-serif text-2xl text-stone-800">Your basket is empty.</p>
-            <p className="mt-2 text-stone-500">Choose a title from the shelf to begin.</p>
-          </div>
-        ) : (
-          <>
-            <div className="divide-y divide-stone-200">
-              {books.map((book) => (
-                <div className="flex items-center gap-4 py-5" key={book.id}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img alt="" className="h-20 w-14 rounded object-cover shadow" src={book.coverUrl} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold text-stone-900">{book.title}</p>
-                    <p className="text-sm text-stone-500">{book.author}</p>
-                    <p className="mt-1 text-sm font-semibold text-amber-800">{formatRand(book.priceCents)}</p>
-                  </div>
-                  <button
-                    aria-label={`Remove ${book.title} from basket`}
-                    className="grid h-9 w-9 place-items-center rounded-full border border-stone-300 text-stone-500 transition hover:border-red-300 hover:text-red-700"
-                    onClick={() => onRemove(book.id)}
-                    type="button"
-                  >
-                    <MinusIcon className="h-4 w-4" />
-                  </button>
+
+      {confirmation ? (
+        <OrderConfirmationPanel contact={contact} order={confirmation} paymentConfig={paymentConfig} />
+      ) : books.length === 0 ? (
+        <div className="px-6 py-16 text-center sm:px-10">
+          <BookOpenIcon className="mx-auto h-10 w-10 text-stone-300" />
+          <p className="mt-4 font-serif text-2xl text-stone-800">Your basket is empty.</p>
+          <p className="mt-2 text-stone-500">Choose a title from the shelf to begin.</p>
+        </div>
+      ) : (
+        <form className="px-6 py-8 sm:px-10" onSubmit={submitOrder}>
+          <div className="divide-y divide-stone-200">
+            {books.map((book) => (
+              <div className="flex items-center gap-4 py-4 first:pt-0" key={book.id}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img alt="" className="h-16 w-11 rounded object-cover shadow" src={book.coverUrl} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-semibold text-stone-900">{book.title}</p>
+                  <p className="text-sm text-stone-500">{book.author}</p>
+                  <p className="mt-1 text-sm font-semibold text-amber-800">{formatRand(book.priceCents)}</p>
                 </div>
-              ))}
+                <button
+                  aria-label={`Remove ${book.title} from basket`}
+                  className="grid h-9 w-9 place-items-center rounded-full border border-stone-300 text-stone-500 transition hover:border-red-300 hover:text-red-700"
+                  onClick={() => onRemove(book.id)}
+                  type="button"
+                >
+                  <MinusIcon className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 flex items-center justify-between border-t-2 border-stone-900 pt-5">
+            <span className="font-semibold text-stone-600">Total</span>
+            <span className="font-serif text-3xl font-semibold text-stone-950">{formatRand(total)}</span>
+          </div>
+
+          <div className="mt-8 grid gap-5 rounded-2xl border border-stone-200 bg-stone-100 p-5">
+            <h3 className="font-serif text-2xl font-semibold text-stone-950">Delivery and payment details</h3>
+            <Field label="Full name">
+              <input className="checkout-input" maxLength={120} name="customer_name" required type="text" />
+            </Field>
+
+            <fieldset>
+              <legend className="text-sm font-semibold text-stone-800">Deliver my book by</legend>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <label className="checkout-choice">
+                  <input checked={deliveryMethod === 'email'} name="delivery_method" onChange={() => setDeliveryMethod('email')} type="radio" value="email" />
+                  Email
+                </label>
+                <label className="checkout-choice">
+                  <input checked={deliveryMethod === 'whatsapp'} name="delivery_method" onChange={() => setDeliveryMethod('whatsapp')} type="radio" value="whatsapp" />
+                  WhatsApp
+                </label>
+              </div>
+            </fieldset>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Email address" hint={deliveryMethod === 'email' ? 'Required for email delivery.' : 'Optional receipt/contact address.'}>
+                <input className="checkout-input" maxLength={254} name="customer_email" required={deliveryMethod === 'email'} type="email" />
+              </Field>
+              <Field label="Mobile / WhatsApp number" hint={deliveryMethod === 'whatsapp' ? 'Required for WhatsApp delivery.' : 'Optional contact number.'}>
+                <input className="checkout-input" maxLength={20} name="customer_phone" required={deliveryMethod === 'whatsapp'} type="tel" />
+              </Field>
             </div>
-            <div className="mt-4 flex items-center justify-between border-t-2 border-stone-900 pt-5">
-              <span className="font-semibold text-stone-700">Total</span>
-              <span className="font-serif text-3xl font-semibold text-stone-950">{formatRand(total)}</span>
-            </div>
-            <button
-              className="mt-6 w-full cursor-not-allowed rounded-xl bg-stone-300 px-5 py-3.5 font-semibold text-stone-600"
-              disabled
-              type="button"
-            >
-              Secure order form coming next
-            </button>
-            <p className="mt-3 text-center text-xs leading-5 text-stone-500">
-              No payment is taken from this page. EFT and cash order processing will be connected in the next phase.
+
+            <fieldset>
+              <legend className="text-sm font-semibold text-stone-800">Payment method</legend>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <label className="checkout-choice">
+                  <input checked={paymentMethod === 'eft'} name="payment_method" onChange={() => setPaymentMethod('eft')} type="radio" value="eft" />
+                  EFT
+                </label>
+                <label className="checkout-choice">
+                  <input checked={paymentMethod === 'cash'} name="payment_method" onChange={() => setPaymentMethod('cash')} type="radio" value="cash" />
+                  Cash
+                </label>
+              </div>
+            </fieldset>
+
+            <Field label="Order note (optional)" hint="Do not include passwords, card details or other sensitive information.">
+              <textarea className="checkout-input min-h-24 resize-y" maxLength={1000} name="customer_note" />
+            </Field>
+          </div>
+
+          {error && (
+            <p className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800" role="alert">
+              {error}
             </p>
-          </>
-        )}
-      </div>
+          )}
+
+          <button
+            className="mt-6 w-full rounded-xl bg-amber-700 px-5 py-3.5 font-semibold text-white shadow-lg shadow-amber-900/15 transition hover:bg-amber-800 focus:outline-none focus:ring-2 focus:ring-amber-600 focus:ring-offset-2 disabled:cursor-wait disabled:bg-stone-400"
+            disabled={submitting}
+            type="submit"
+          >
+            {submitting ? 'Recording your order…' : `Place order — ${formatRand(total)}`}
+          </button>
+          <p className="mt-3 text-center text-xs leading-5 text-stone-500">
+            No card payment is taken here. The order total is recalculated securely on the server,
+            and digital files remain private until payment is approved.
+          </p>
+        </form>
+      )}
     </Overlay>
   );
 }
 
-export default function Storefront({ books, contact, loadError = null }: StorefrontProps) {
-  const [emblaRef, emblaApi] = useEmblaCarousel({ align: 'start', containScroll: 'trimSnaps' });
+export default function Storefront({ books, contact, paymentConfig, loadError }: StorefrontProps) {
+  const validBookIds = useMemo(() => new Set(books.map((book) => book.id)), [books]);
+  const booksById = useMemo(() => new Map(books.map((book) => [book.id, book])), [books]);
+  const [emblaRef, emblaApi] = useEmblaCarousel({ align: 'start', containScroll: 'trimSnaps', dragFree: true });
   const [canScrollPrev, setCanScrollPrev] = useState(false);
   const [canScrollNext, setCanScrollNext] = useState(false);
   const [selectedBook, setSelectedBook] = useState<StorefrontBook | null>(null);
@@ -313,11 +572,11 @@ export default function Storefront({ books, contact, loadError = null }: Storefr
   const [basketOpen, setBasketOpen] = useState(false);
   const [basketIds, setBasketIds] = useState<string[]>([]);
   const [basketHydrated, setBasketHydrated] = useState(false);
-  const shelfPositionRef = useRef(0);
+  const selectedScrollSnap = useRef(0);
 
-  const validBookIds = useMemo(() => new Set(books.map((book) => book.id)), [books]);
-  const booksById = useMemo(() => new Map(books.map((book) => [book.id, book])), [books]);
-  const basketBooks = basketIds.map((id) => booksById.get(id)).filter((book): book is StorefrontBook => Boolean(book));
+  const basketBooks = basketIds
+    .map((id) => booksById.get(id))
+    .filter((book): book is StorefrontBook => Boolean(book));
 
   useEffect(() => {
     setBasketIds(safeStoredIds(window.localStorage.getItem(CART_STORAGE_KEY), validBookIds));
@@ -329,7 +588,7 @@ export default function Storefront({ books, contact, loadError = null }: Storefr
     window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(basketIds));
   }, [basketHydrated, basketIds]);
 
-  const updateControls = useCallback(() => {
+  const updateScrollButtons = useCallback(() => {
     if (!emblaApi) return;
     setCanScrollPrev(emblaApi.canScrollPrev());
     setCanScrollNext(emblaApi.canScrollNext());
@@ -337,39 +596,34 @@ export default function Storefront({ books, contact, loadError = null }: Storefr
 
   useEffect(() => {
     if (!emblaApi) return;
-    updateControls();
-    emblaApi.on('select', updateControls);
-    emblaApi.on('reInit', updateControls);
-
+    updateScrollButtons();
+    emblaApi.on('select', updateScrollButtons);
+    emblaApi.on('reInit', updateScrollButtons);
     return () => {
-      emblaApi.off('select', updateControls);
-      emblaApi.off('reInit', updateControls);
+      emblaApi.off('select', updateScrollButtons);
+      emblaApi.off('reInit', updateScrollButtons);
     };
-  }, [emblaApi, updateControls]);
+  }, [emblaApi, updateScrollButtons]);
 
-  const openBook = (book: StorefrontBook) => {
-    shelfPositionRef.current = emblaApi?.selectedScrollSnap() ?? 0;
+  function openBook(book: StorefrontBook) {
+    selectedScrollSnap.current = emblaApi?.selectedScrollSnap() ?? 0;
     setSelectedBook(book);
-  };
+  }
 
-  const closeBook = useCallback(() => {
+  function closeBook() {
     setSelectedBook(null);
-    window.requestAnimationFrame(() => emblaApi?.scrollTo(shelfPositionRef.current, true));
-  }, [emblaApi]);
+    window.requestAnimationFrame(() => emblaApi?.scrollTo(selectedScrollSnap.current, true));
+  }
 
-  const addToBasket = (bookId: string) => {
-    setBasketIds((current) => current.includes(bookId) ? current : [...current, bookId]);
-  };
+  function addToBasket(bookId: string) {
+    setBasketIds((current) => (current.includes(bookId) ? current : [...current, bookId]));
+  }
 
   return (
-    <div className="min-h-screen bg-[#efe7da] text-stone-950">
-      <a className="sr-only z-[100] bg-white p-3 focus:not-sr-only focus:fixed focus:left-3 focus:top-3" href="#book-shelf">
-        Skip to books
-      </a>
-
+    <div className="min-h-screen bg-[#efe7d7] text-stone-950">
       <header className="sticky top-0 z-50 border-b border-white/10 bg-stone-950/95 text-stone-100 shadow-lg shadow-black/20 backdrop-blur">
-        <div className="mx-auto flex max-w-[92rem] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-10">
-          <button aria-label="Return to the Book Corner shelf" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} type="button">
+        <div className="mx-auto flex max-w-[92rem] items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
+          <button className="text-left" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} type="button">
             <BrandMark />
           </button>
           <nav aria-label="Main navigation" className="flex items-center gap-1 sm:gap-2">
@@ -500,7 +754,16 @@ export default function Storefront({ books, contact, loadError = null }: Storefr
 
       {selectedBook && <BookModal book={selectedBook} inBasket={basketIds.includes(selectedBook.id)} onAdd={() => addToBasket(selectedBook.id)} onClose={closeBook} />}
       {infoPanel && <InfoModal contact={contact} onClose={() => setInfoPanel(null)} panel={infoPanel} />}
-      {basketOpen && <BasketDrawer books={basketBooks} onClose={() => setBasketOpen(false)} onRemove={(id) => setBasketIds((current) => current.filter((item) => item !== id))} />}
+      {basketOpen && (
+        <BasketDrawer
+          books={basketBooks}
+          contact={contact}
+          onClose={() => setBasketOpen(false)}
+          onOrderCreated={() => setBasketIds([])}
+          onRemove={(id) => setBasketIds((current) => current.filter((item) => item !== id))}
+          paymentConfig={paymentConfig}
+        />
+      )}
     </div>
   );
 }

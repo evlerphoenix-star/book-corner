@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+﻿import { NextResponse } from 'next/server';
 
 import { createServiceRoleClient } from '@/lib/supabase/service-role';
 
@@ -25,14 +25,39 @@ function badRequest(message: string) {
   return NextResponse.json({ error: message }, { status: 400 });
 }
 
+async function sendOrderNotification(orderReference: string, totalCents: number, paymentMethod: string) {
+  const topic = process.env.NTFY_TOPIC?.trim();
+  if (!topic) return;
+
+  const endpoint = topic.startsWith('http://') || topic.startsWith('https://')
+    ? topic
+    : `https://ntfy.sh/${encodeURIComponent(topic)}`;
+
+  const headers: Record<string, string> = {
+    Title: `New Book Corner order ${orderReference}`,
+    Priority: 'default',
+    Tags: 'books,shopping_cart',
+  };
+
+  const token = process.env.NTFY_TOKEN?.trim();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  try {
+    await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: `${orderReference} â€” R ${(totalCents / 100).toFixed(2)} â€” ${paymentMethod}`,
+      cache: 'no-store',
+    });
+  } catch {
+    // Notifications are best-effort and must never block a valid order.
+  }
+}
+
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 export async function POST(request: Request) {
-  if (request.method !== 'POST') {
-    return badRequest('Only POST requests are supported.');
-  }
-
   const contentType = request.headers.get('content-type') ?? '';
   if (!contentType.toLowerCase().includes('application/json')) {
     return badRequest('Content-Type must be application/json.');
@@ -55,7 +80,7 @@ export async function POST(request: Request) {
     return badRequest('Request body must be a JSON object.');
   }
 
-  const allowedTopLevelKeys = ['requestId', 'customer', 'customerNote', 'items'];
+  const allowedTopLevelKeys = ['requestId', 'paymentMethod', 'customer', 'customerNote', 'items'];
   for (const key of Object.keys(body)) {
     if (!allowedTopLevelKeys.includes(key)) {
       return badRequest('Unexpected payload field.');
@@ -65,6 +90,11 @@ export async function POST(request: Request) {
   const requestId = body.requestId;
   if (typeof requestId !== 'string' || !isValidUuid(requestId)) {
     return badRequest('requestId must be a valid UUID.');
+  }
+
+  const paymentMethod = typeof body.paymentMethod === 'string' ? body.paymentMethod.toLowerCase() : '';
+  if (paymentMethod !== 'eft' && paymentMethod !== 'cash') {
+    return badRequest('paymentMethod must be eft or cash.');
   }
 
   const customer = body.customer;
@@ -91,43 +121,31 @@ export async function POST(request: Request) {
 
   const email = typeof customer.email === 'string' ? customer.email.trim() : '';
   if (deliveryMethod === 'email') {
-    if (!email) {
-      return badRequest('customer.email is required for email delivery.');
-    }
-    if (!isEmail(email)) {
-      return badRequest('customer.email must be a valid email address.');
-    }
+    if (!email) return badRequest('customer.email is required for email delivery.');
+    if (!isEmail(email)) return badRequest('customer.email must be a valid email address.');
   } else if (email && !isEmail(email)) {
     return badRequest('customer.email must be a valid email address.');
   }
 
   const phone = typeof customer.phone === 'string' ? customer.phone.trim() : '';
   if (deliveryMethod === 'whatsapp') {
-    if (!phone) {
-      return badRequest('customer.phone is required for whatsapp delivery.');
-    }
-    if (!isPhone(phone)) {
-      return badRequest('customer.phone must contain only permitted characters.');
-    }
+    if (!phone) return badRequest('customer.phone is required for whatsapp delivery.');
+    if (!isPhone(phone)) return badRequest('customer.phone must contain only permitted characters.');
   } else if (phone && !isPhone(phone)) {
     return badRequest('customer.phone must contain only permitted characters.');
   }
 
   const items = body.items;
-  if (!Array.isArray(items)) {
-    return badRequest('items must be an array.');
-  }
-
+  if (!Array.isArray(items)) return badRequest('items must be an array.');
   if (items.length < 1 || items.length > 20) {
     return badRequest('items must contain between 1 and 20 entries.');
   }
 
   const sanitizedItems: Array<{ book_id: string; quantity: number }> = [];
   const seenBookIds = new Set<string>();
+
   for (const item of items) {
-    if (!isRecord(item)) {
-      return badRequest('Each item must be an object.');
-    }
+    if (!isRecord(item)) return badRequest('Each item must be an object.');
 
     const allowedItemKeys = ['bookId', 'quantity'];
     for (const key of Object.keys(item)) {
@@ -142,11 +160,7 @@ export async function POST(request: Request) {
     if (typeof bookId !== 'string' || !isValidUuid(bookId)) {
       return badRequest('Each item.bookId must be a valid UUID.');
     }
-
-    if (seenBookIds.has(bookId)) {
-      return badRequest('Duplicate item bookId values are not allowed.');
-    }
-
+    if (seenBookIds.has(bookId)) return badRequest('Duplicate item bookId values are not allowed.');
     if (typeof quantity !== 'number' || !Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
       return badRequest('Each item.quantity must be an integer between 1 and 20.');
     }
@@ -161,13 +175,13 @@ export async function POST(request: Request) {
   }
 
   const supabase = createServiceRoleClient();
-
   const { data, error } = await supabase.rpc('create_book_corner_order', {
     p_checkout_request_id: requestId,
     p_customer_name: name,
     p_customer_email: email || null,
     p_customer_phone: phone || null,
     p_delivery_method: deliveryMethod === 'email' ? 'EMAIL' : 'WHATSAPP',
+    p_payment_method: paymentMethod === 'eft' ? 'EFT' : 'CASH',
     p_customer_note: customerNote || null,
     p_items: sanitizedItems,
   });
@@ -181,9 +195,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Unable to create order at this time.' }, { status: 422 });
   }
 
+  await sendOrderNotification(firstRow.order_reference, firstRow.total_cents, firstRow.payment_method);
+
   return NextResponse.json(
     {
       orderReference: firstRow.order_reference,
+      paymentReference: firstRow.payment_reference,
+      paymentMethod: firstRow.payment_method,
       totalCents: firstRow.total_cents,
       paymentStatus: firstRow.payment_status,
       fulfilmentStatus: firstRow.fulfilment_status,
@@ -192,3 +210,5 @@ export async function POST(request: Request) {
     { status: 201 },
   );
 }
+
+
