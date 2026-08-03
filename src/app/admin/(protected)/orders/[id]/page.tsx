@@ -1,9 +1,12 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
-import { CopyLinkButton } from './CopyLinkButton';
+import {
+  DeliveryLinkManager,
+  type DeliveryEventMetadata,
+  type DeliveryLinkMetadata,
+} from './DeliveryLinkManager';
 import { requireAdmin } from '@/lib/admin/require-admin';
-import { createServiceRoleClient } from '@/lib/supabase/service-role';
 
 import { saveAdminNote, transitionOrder } from '../actions';
 
@@ -37,13 +40,6 @@ interface OrderRow {
   fulfilled_at: string | null;
   created_at: string;
   order_items: OrderItemRow[];
-}
-
-interface BookFileRow {
-  id: string;
-  title: string;
-  pdf_path: string | null;
-  epub_path: string | null;
 }
 
 function formatRand(cents: number) {
@@ -84,27 +80,37 @@ export default async function AdminOrderDetailPage({ params, searchParams }: {
   const order = data as OrderRow;
   const orderItems = order.order_items ?? [];
 
-  const bookIds = orderItems.map((item) => item.book_id).filter((id): id is string => Boolean(id));
-  let secureLinks: Array<{ title: string; format: 'PDF' | 'EPUB'; url: string }> = [];
+  let deliveryLinks: DeliveryLinkMetadata[] = [];
+  let deliveryEvents: DeliveryEventMetadata[] = [];
 
-  if (order.payment_status === 'PAID' && bookIds.length > 0) {
-    const service = createServiceRoleClient();
-    const { data: books } = await service
-      .from('books')
-      .select('id, title, pdf_path, epub_path')
-      .in('id', bookIds);
+  if (order.payment_status === 'PAID') {
+    const [linksResult, eventsResult] = await Promise.all([
+      supabase
+        .from('order_delivery_links')
+        .select('id, format, expires_at, max_downloads, download_count, delivered_at, last_downloaded_at, revoked_at, created_at, order_items(title_snapshot)')
+        .eq('order_id', order.id)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('order_delivery_events')
+        .select('id, event_type, channel, recipient, note, metadata, created_at')
+        .eq('order_id', order.id)
+        .order('created_at', { ascending: false })
+        .limit(50),
+    ]);
 
-    for (const book of (books ?? []) as BookFileRow[]) {
-      if (book.pdf_path) {
-        const { data: signed } = await service.storage.from('book-files').createSignedUrl(book.pdf_path, 86400);
-        if (signed?.signedUrl) secureLinks.push({ title: book.title, format: 'PDF', url: signed.signedUrl });
-      }
-      if (book.epub_path) {
-        const { data: signed } = await service.storage.from('book-files').createSignedUrl(book.epub_path, 86400);
-        if (signed?.signedUrl) secureLinks.push({ title: book.title, format: 'EPUB', url: signed.signedUrl });
-      }
-    }
+    deliveryLinks = (linksResult.data ?? []) as unknown as DeliveryLinkMetadata[];
+    deliveryEvents = (eventsResult.data ?? []) as DeliveryEventMetadata[];
   }
+
+  const recipient = order.delivery_method === 'EMAIL'
+    ? order.customer_email ?? ''
+    : order.customer_phone ?? '';
+
+  const statusMessage = searchParams?.status === 'delivered'
+    ? 'Delivery recorded and the order marked fulfilled.'
+    : searchParams?.status === 'links-revoked'
+      ? 'Current customer delivery links were revoked.'
+      : 'Order updated successfully.';
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -121,7 +127,7 @@ export default async function AdminOrderDetailPage({ params, searchParams }: {
 
       {searchParams?.status && (
         <p className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-          Order updated successfully.
+          {statusMessage}
         </p>
       )}
       {searchParams?.error && (
@@ -185,31 +191,32 @@ export default async function AdminOrderDetailPage({ params, searchParams }: {
               {order.payment_status === 'PENDING' && <ActionButton action="CANCEL" label="Cancel order" tone="danger" />}
               {order.payment_status === 'PAID' && order.fulfilment_status === 'NOT_FULFILLED' && <ActionButton action="MARK_PENDING" label="Return to pending" />}
               {order.payment_status === 'PAID' && <ActionButton action="REFUND" label="Record refund" tone="danger" />}
-              {order.payment_status === 'PAID' && order.fulfilment_status !== 'FULFILLED' && <ActionButton action="MARK_FULFILLED" label="Mark delivered" tone="success" />}
               {order.fulfilment_status === 'FULFILLED' && <ActionButton action="REOPEN_FULFILMENT" label="Reopen delivery" />}
             </form>
           </section>
 
           <section className="rounded-2xl border border-stone-300 bg-white p-6 shadow-sm">
-            <h3 className="font-serif text-2xl font-semibold">Secure delivery links</h3>
             {order.payment_status !== 'PAID' ? (
-              <p className="mt-3 text-sm leading-6 text-stone-600">Links remain unavailable until the payment is marked as received.</p>
-            ) : secureLinks.length === 0 ? (
-              <p className="mt-3 text-sm leading-6 text-red-700">No current private PDF or EPUB file could be found for this order.</p>
-            ) : (
-              <div className="mt-4 space-y-3">
-                <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">Each link expires after 24 hours. Send it only to the customer named on this order.</p>
-                {secureLinks.map((link) => (
-                  <div className="rounded-xl border border-stone-200 p-4" key={`${link.title}-${link.format}`}>
-                    <p className="font-semibold">{link.title}</p>
-                    <p className="mt-1 text-xs text-stone-500">{link.format} · private signed link</p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <a className="rounded-lg bg-stone-950 px-3 py-2 text-xs font-semibold text-white hover:bg-stone-800" href={link.url} rel="noreferrer" target="_blank">Test link</a>
-                      <CopyLinkButton value={link.url} />
-                    </div>
-                  </div>
-                ))}
+              <div>
+                <h3 className="font-serif text-2xl font-semibold">Secure delivery</h3>
+                <p className="mt-3 text-sm leading-6 text-stone-600">Delivery controls remain locked until the payment is marked as received.</p>
               </div>
+            ) : !recipient ? (
+              <div>
+                <h3 className="font-serif text-2xl font-semibold">Secure delivery</h3>
+                <p className="mt-3 text-sm leading-6 text-red-700">The selected delivery contact is missing. Correct the order before generating links.</p>
+              </div>
+            ) : (
+              <DeliveryLinkManager
+                customerName={order.customer_name}
+                deliveryMethod={order.delivery_method}
+                events={deliveryEvents}
+                existingLinks={deliveryLinks}
+                fulfilmentStatus={order.fulfilment_status}
+                orderId={order.id}
+                orderReference={order.order_reference}
+                recipient={recipient}
+              />
             )}
           </section>
         </div>
