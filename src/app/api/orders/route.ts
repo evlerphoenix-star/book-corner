@@ -1,4 +1,4 @@
-﻿import { NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 
 import { createServiceRoleClient } from '@/lib/supabase/service-role';
 
@@ -46,7 +46,7 @@ async function sendOrderNotification(orderReference: string, totalCents: number,
     await fetch(endpoint, {
       method: 'POST',
       headers,
-      body: `${orderReference} â€” R ${(totalCents / 100).toFixed(2)} â€” ${paymentMethod}`,
+      body: `${orderReference} — R ${(totalCents / 100).toFixed(2)} — ${paymentMethod}`,
       cache: 'no-store',
     });
   } catch {

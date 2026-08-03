@@ -1,0 +1,18 @@
+# Local-only and project-management files
+reference/
+prisma/
+supabase/
+*.ps1
+*.backup-*
+*.private-backup*
+
+# Generated and local files
+node_modules/
+.next/
+next_build/
+out/
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo

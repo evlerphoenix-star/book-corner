@@ -1,10 +1,10 @@
 'use server';
 
-import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { requireAdmin } from '@/lib/admin/require-admin';
+import { getStoreOrigin } from '@/lib/store-origin';
 
 const ALLOWED_ACTIONS = new Set([
   'MARK_PAID',
@@ -53,21 +53,6 @@ function integerValue(formData: FormData, key: string, fallback: number): number
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function storeOrigin(): string {
-  const configured = process.env.NEXT_PUBLIC_STORE_DOMAIN?.trim();
-
-  if (configured) {
-    return /^https?:\/\//i.test(configured)
-      ? configured.replace(/\/$/, '')
-      : `https://${configured.replace(/\/$/, '')}`;
-  }
-
-  const requestHeaders = headers();
-  const host = requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host');
-  const protocol = requestHeaders.get('x-forwarded-proto') ?? (host?.includes('localhost') ? 'http' : 'https');
-
-  return host ? `${protocol}://${host}` : 'http://localhost:3000';
-}
 
 export async function transitionOrder(formData: FormData) {
   const orderId = stringValue(formData, 'order_id');
@@ -149,7 +134,7 @@ export async function createDeliveryLinks(
     };
   }
 
-  const origin = storeOrigin();
+  const origin = getStoreOrigin();
   const links = (data as DeliveryLinkRpcRow[]).map((row) => ({
     id: row.link_id,
     title: row.title,

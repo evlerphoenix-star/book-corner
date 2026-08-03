@@ -2,8 +2,12 @@ import './globals.css';
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 
+import { getStoreOrigin } from '@/lib/store-origin';
+
+const storeOrigin = getStoreOrigin();
+
 export const metadata: Metadata = {
-  metadataBase: new URL('https://newbooks.co.za'),
+  metadataBase: new URL(storeOrigin),
   title: {
     default: 'Book Corner | Practical South African Digital Books',
     template: '%s | Book Corner',
@@ -18,6 +22,7 @@ export const metadata: Metadata = {
     type: 'website',
     locale: 'en_ZA',
     siteName: 'Book Corner',
+    url: storeOrigin,
   },
   robots: { index: true, follow: true },
 };
