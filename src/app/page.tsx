@@ -1,38 +1,58 @@
-'use client';
+import Storefront from '../../components/storefront/Storefront';
+import type { StorefrontBook } from '../../components/storefront/types';
+import { createClient } from '@/lib/supabase/server';
 
-import { useEffect, useState } from 'react';
-import { createClient } from '@/lib/supabase/client';
+export const dynamic = 'force-dynamic';
 
-export default function Home() {
-  const [stats, setStats] = useState({ totalBooks: 0, totalOrders: 0 });
-  const supabase = createClient();
+interface BookRow {
+  id: string;
+  slug: string;
+  title: string;
+  author: string;
+  short_description: string;
+  long_description: string;
+  price_cents: number;
+  currency_code: string;
+  cover_path: string | null;
+}
 
-  useEffect(() => {
-    async function fetchData() {
-      const { count: bookCount } = await supabase.from('books').select('*', { count: 'exact', head: true });
-      const { count: orderCount } = await supabase.from('orders').select('*', { count: 'exact', head: true });
-      
-      setStats({
-        totalBooks: bookCount || 0,
-        totalOrders: orderCount || 0,
-      });
-    }
-    fetchData();
-  }, [supabase]);
+export default async function HomePage() {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from('books')
+    .select('id, slug, title, author, short_description, long_description, price_cents, currency_code, cover_path')
+    .eq('is_active', true)
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: false });
+
+  const books: StorefrontBook[] = ((data ?? []) as BookRow[])
+    .filter((book) => Boolean(book.cover_path))
+    .map((book) => {
+      const { data: publicCover } = supabase.storage
+        .from('book-covers')
+        .getPublicUrl(book.cover_path as string);
+
+      return {
+        id: book.id,
+        slug: book.slug,
+        title: book.title,
+        author: book.author,
+        shortDescription: book.short_description,
+        longDescription: book.long_description,
+        priceCents: book.price_cents,
+        currencyCode: 'ZAR' as const,
+        coverUrl: publicCover.publicUrl,
+      };
+    });
 
   return (
-    <main className="min-h-screen p-8 bg-white text-black">
-      <h1 className="text-2xl font-bold mb-6">Book Corner Dashboard</h1>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="p-6 border border-gray-200 rounded-lg">
-          <h3 className="text-gray-500 text-sm uppercase">Total Inventory</h3>
-          <p className="text-4xl font-bold mt-2">{stats.totalBooks}</p>
-        </div>
-        <div className="p-6 border border-gray-200 rounded-lg">
-          <h3 className="text-gray-500 text-sm uppercase">Total Orders</h3>
-          <p className="text-4xl font-bold mt-2">{stats.totalOrders}</p>
-        </div>
-      </div>
-    </main>
+    <Storefront
+      books={books}
+      contact={{
+        email: process.env.NEXT_PUBLIC_CONTACT_EMAIL || null,
+        whatsapp: process.env.NEXT_PUBLIC_CONTACT_WHATSAPP || null,
+      }}
+      loadError={error ? 'Unable to load the public catalogue.' : null}
+    />
   );
 }
