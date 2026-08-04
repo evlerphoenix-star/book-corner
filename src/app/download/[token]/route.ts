@@ -1,3 +1,4 @@
+﻿export const revalidate = 0;
 import { createHash } from 'node:crypto';
 
 import { NextResponse } from 'next/server';
@@ -76,7 +77,7 @@ export async function GET(_request: Request, { params }: { params: { token: stri
   const delivery = data as ConsumedDeliveryRow;
   const { data: signed, error: signError } = await service.storage
     .from('book-files')
-    .createSignedUrl(delivery.storage_path, 60, { download: delivery.download_name });
+    .createSignedUrl(delivery.storage_path, 300, { download: delivery.download_name });
 
   if (signError || !signed?.signedUrl) {
     return errorPage(503, 'Download temporarily unavailable', 'The private file could not be prepared. Please ask Book Corner for a fresh link.');
@@ -88,3 +89,4 @@ export async function GET(_request: Request, { params }: { params: { token: stri
   response.headers.set('X-Robots-Tag', 'noindex, nofollow');
   return response;
 }
+
