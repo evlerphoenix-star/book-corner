@@ -1,7 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useFormState, useFormStatus } from 'react-dom';
+import { useRef, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import { Upload } from 'tus-js-client';
+import { createClient } from '@/lib/supabase/client';
 
 import {
   createBook,
@@ -29,8 +32,7 @@ export type EditableBook = {
   sort_order: number;
 };
 
-function SubmitButton({ label }: { label: string }) {
-  const { pending } = useFormStatus();
+function SubmitButton({ label, pending }: { label: string; pending: boolean }) {
 
   return (
     <button
@@ -44,18 +46,106 @@ function SubmitButton({ label }: { label: string }) {
 }
 
 function FieldError({ state, name }: { state: BookActionState; name: string }) {
-  const message = state.fieldErrors?.[name];
+  const message = state?.fieldErrors?.[name];
   return message ? <p className="mt-1 text-sm text-red-700">{message}</p> : null;
 }
 
 export default function BookForm({ book }: { book?: EditableBook }) {
-  const action = book ? updateBook.bind(null, book.id) : createBook;
-  const [state, formAction] = useFormState(action, initialBookActionState);
+  const router = useRouter();
+  const [state, setState] = useState<BookActionState>(initialBookActionState);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState('');
+  const [percent, setPercent] = useState(0);
+  const inFlight = useRef(false);
+  const uploaded = useRef(new Map<File, string>());
+  const [selected, setSelected] = useState<Record<string, string>>({});
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    const formData = new FormData(event.currentTarget);
+    inFlight.current = true;
+    setBusy(true);
+    setState(initialBookActionState);
+    setPercent(0);
+    try {
+      const client = createClient();
+      const { data: { session } } = await client.auth.getSession();
+      if (!session) throw new Error('Your session has expired. Please sign in again.');
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      if (!supabaseUrl) throw new Error('Storage is not configured.');
+      const endpoint = new URL(supabaseUrl);
+      if (endpoint.hostname.endsWith('.supabase.co')) endpoint.hostname = endpoint.hostname.replace('.supabase.co', '.storage.supabase.co');
+      endpoint.pathname = '/storage/v1/upload/resumable';
+      const files: { kind: 'cover' | 'pdf' | 'epub'; file: File; ext: string; mime: string }[] = [];
+      const types: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', avif: 'image/avif', pdf: 'application/pdf', epub: 'application/epub+zip' };
+      const errors: Record<string, string> = {};
+      for (const kind of ['cover', 'pdf', 'epub'] as const) {
+        const input = formData.get(kind + '_file');
+        formData.delete(kind + '_file');
+        if (!(input instanceof File) || !input.size) continue;
+        const ext = input.name.split('.').pop()?.toLowerCase() ?? '';
+        const valid = kind === 'cover' ? ['jpg', 'jpeg', 'png', 'webp', 'avif'].includes(ext) : ext === kind;
+        if (!valid) { errors[kind + '_file'] = 'Unsupported file type.'; continue; }
+        const max = kind === 'cover' ? 10 : 100;
+        if (input.size > max * 1024 * 1024) { errors[kind + '_file'] = 'File must be ' + max + ' MB or smaller.'; continue; }
+        files.push({ kind, file: input, ext: ext === 'jpeg' ? 'jpg' : ext, mime: types[ext] });
+      }
+      if (Object.keys(errors).length) { setState({ status: 'error', message: 'Please correct the highlighted files.', fieldErrors: errors }); return; }
+      if (formData.get('is_active') === 'on') {
+        if (!files.some(f => f.kind === 'cover') && !book?.cover_path) errors.cover_file = 'A published book needs a cover image.';
+        if (!files.some(f => f.kind !== 'cover') && !book?.pdf_path && !book?.epub_path) errors.pdf_file = 'A published book needs a PDF or EPUB.';
+        if (Object.keys(errors).length) { setState({ status: 'error', message: 'Please correct the highlighted files.', fieldErrors: errors }); return; }
+      }
+      const total = files.reduce((sum, item) => sum + item.file.size, 0);
+      let completed = 0;
+      for (const item of files) {
+        setProgress('Uploading ' + item.kind.toUpperCase() + '...');
+        const previous = uploaded.current.get(item.file);
+        const path = previous ?? ('uploads/' + crypto.randomUUID() + '.' + item.ext);
+        if (!previous) {
+          await new Promise<void>((resolve, reject) => {
+            const upload = new Upload(item.file, {
+              endpoint: endpoint.toString(),
+              retryDelays: [0, 1000, 3000, 5000, 10000],
+              headers: { authorization: 'Bearer ' + session.access_token, apikey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '' },
+              uploadDataDuringCreation: true,
+              removeFingerprintOnSuccess: true,
+              chunkSize: 6 * 1024 * 1024,
+              metadata: { bucketName: item.kind === 'cover' ? 'book-covers' : 'book-files', objectName: path, contentType: item.mime, cacheControl: '3600' },
+              onError: () => reject(new Error(item.kind.toUpperCase() + ' upload failed. Check your connection and storage size limit, then retry.')),
+              onProgress: (bytes) => setPercent(Math.round((completed + bytes) / total * 100)),
+              onSuccess: () => resolve(),
+            });
+            upload.start();
+          });
+          uploaded.current.set(item.file, path);
+        }
+        formData.set(item.kind + '_path', path);
+        completed += item.file.size;
+        setPercent(total ? Math.round(completed / total * 100) : 100);
+      }
+      setProgress('Saving book details...');
+      const result = book ? await updateBook(book.id, initialBookActionState, formData) : await createBook(initialBookActionState, formData);
+      if (!result) throw new Error('No response received. Check the book catalogue before retrying.');
+      if (result.status === 'success') {
+        router.push('/admin/books?status=' + result.message);
+        router.refresh();
+      } else setState(result);
+    } catch (error) {
+      setState({ status: 'error', message: error instanceof Error ? error.message : 'Unable to save the book. Please retry.' });
+    } finally {
+      setBusy(false);
+      setProgress('');
+      inFlight.current = false;
+    }
+  }
   const price = book ? (book.price_cents / 100).toFixed(2) : '49.50';
 
   return (
-    <form action={formAction} encType="multipart/form-data" className="space-y-8">
-      {state.status === 'error' ? (
+    <form onSubmit={submit} className="space-y-8">
+      <fieldset disabled={busy} className="space-y-8">
+      {state?.status === 'error' ? (
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
           {state.message}
         </div>
@@ -184,11 +274,12 @@ export default function BookForm({ book }: { book?: EditableBook }) {
             id="cover_file"
             name="cover_file"
             type="file"
+            onChange={(event) => setSelected(old => ({ ...old, cover: event.target.files?.[0]?.name ?? '' }))}
             accept="image/jpeg,image/png,image/webp,image/avif"
             className="mt-2 block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-stone-900 file:px-3 file:py-2 file:text-white"
           />
           <p className="mt-2 break-all text-xs text-stone-500">
-            {book?.cover_path ? `Current: ${book.cover_path}` : 'No cover uploaded yet.'}
+            {selected.cover ? 'Selected: ' + selected.cover : book?.cover_path ? `Current: ${book.cover_path}` : 'No cover uploaded yet.'}
           </p>
           <FieldError state={state} name="cover_file" />
         </div>
@@ -201,11 +292,12 @@ export default function BookForm({ book }: { book?: EditableBook }) {
             id="pdf_file"
             name="pdf_file"
             type="file"
+            onChange={(event) => setSelected(old => ({ ...old, pdf: event.target.files?.[0]?.name ?? '' }))}
             accept="application/pdf,.pdf"
             className="mt-2 block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-stone-900 file:px-3 file:py-2 file:text-white"
           />
           <p className="mt-2 break-all text-xs text-stone-500">
-            {book?.pdf_path ? `Current: ${book.pdf_path}` : 'No PDF uploaded yet.'}
+            {selected.pdf ? 'Selected: ' + selected.pdf : book?.pdf_path ? `Current: ${book.pdf_path}` : 'No PDF uploaded yet.'}
           </p>
           <FieldError state={state} name="pdf_file" />
         </div>
@@ -218,11 +310,12 @@ export default function BookForm({ book }: { book?: EditableBook }) {
             id="epub_file"
             name="epub_file"
             type="file"
+            onChange={(event) => setSelected(old => ({ ...old, epub: event.target.files?.[0]?.name ?? '' }))}
             accept="application/epub+zip,.epub"
             className="mt-2 block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-stone-900 file:px-3 file:py-2 file:text-white"
           />
           <p className="mt-2 break-all text-xs text-stone-500">
-            {book?.epub_path ? `Current: ${book.epub_path}` : 'No EPUB uploaded yet.'}
+            {selected.epub ? 'Selected: ' + selected.epub : book?.epub_path ? `Current: ${book.epub_path}` : 'No EPUB uploaded yet.'}
           </p>
           <FieldError state={state} name="epub_file" />
         </div>
@@ -253,8 +346,9 @@ export default function BookForm({ book }: { book?: EditableBook }) {
         </label>
       </section>
 
+      {busy && <div role="status" aria-live="polite" className="rounded-lg bg-amber-50 p-4 text-sm text-stone-800"><p>{progress}</p><progress className="mt-2 w-full" max={100} value={percent} /><p>{percent}%</p></div>}
       <div className="flex flex-wrap items-center gap-3">
-        <SubmitButton label={book ? 'Save changes' : 'Create book'} />
+        <SubmitButton pending={busy} label={book ? 'Save changes' : 'Create book'} />
         <Link
           href="/admin/books"
           className="rounded-lg border border-stone-300 px-5 py-3 text-sm font-semibold text-stone-700 hover:bg-stone-100"
@@ -262,6 +356,7 @@ export default function BookForm({ book }: { book?: EditableBook }) {
           Cancel
         </Link>
       </div>
+      </fieldset>
     </form>
   );
 }
