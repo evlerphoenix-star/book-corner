@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { requireAdmin } from '@/lib/admin/require-admin';
-import { getStoreOrigin } from '@/lib/store-origin';
+import { getDeliveryOrigin } from '@/lib/store-origin';
 
 const ALLOWED_ACTIONS = new Set([
   'MARK_PAID',
@@ -134,7 +134,7 @@ export async function createDeliveryLinks(
     };
   }
 
-  const origin = getStoreOrigin();
+  const origin = getDeliveryOrigin();
   const links = (data as DeliveryLinkRpcRow[]).map((row) => ({
     id: row.link_id,
     title: row.title,

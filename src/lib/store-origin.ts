@@ -4,7 +4,7 @@ function normaliseOrigin(value: string): string {
 }
 
 /**
- * Returns the public origin used for canonical metadata and customer delivery links.
+ * Returns the public origin used for canonical metadata.
  *
  * Production should set NEXT_PUBLIC_STORE_DOMAIN=newbooks.co.za. Vercel preview
  * deployments fall back to their deployment URL, while local development uses
@@ -21,4 +21,17 @@ export function getStoreOrigin(): string {
   if (productionUrl) return normaliseOrigin(productionUrl);
 
   return 'http://localhost:3000';
+}
+
+/** Keep preview delivery on the deployment under test, and production delivery
+ * on the working customer domain, independently of the branding domain.
+ */
+export function getDeliveryOrigin(): string {
+  if (process.env.VERCEL_ENV === 'preview') {
+    const previewUrl = process.env.VERCEL_URL?.trim();
+    if (previewUrl) return normaliseOrigin(previewUrl);
+  }
+  const configured = process.env.BOOK_CORNER_DELIVERY_ORIGIN?.trim();
+  if (configured) return normaliseOrigin(configured);
+  return 'https://www.bookcorner.co.za';
 }
